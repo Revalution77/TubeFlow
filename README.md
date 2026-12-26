@@ -84,7 +84,7 @@ TubeFlow/
 ├── TubeFlow.bat           # Windows 1-click setup & launcher
 ├── launch.sh              # Linux / macOS 1-click setup & launcher
 ├── HOW_TO_USE.txt         # Plain-text beginner guide
-├── LICENSE                # MIT License
+├── LICENSE                # MITNC-1.0 License
 └── README.md              # Documentation
 ```
 
@@ -94,4 +94,4 @@ TubeFlow is intended for personal, educational, and archival use only. Please re
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
