@@ -1,0 +1,59 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller build outputs (upload via GitHub Releases instead)
+build/
+dist/
+*.spec
+*.exe
+
+# Personal TubeFlow runtime state & settings
+app/config.json
+app/archive.txt
+app/session.json
+app/session.json.tmp
+
+# Default download folders
+downloads/
+
+# Downloaded media, subtitles & temporary files
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.avi
+*.flv
+*.mp3
+*.m4a
+*.wav
+*.opus
+*.flac
+*.ogg
+*.aac
+*.srt
+*.vtt
+*.part
+*.ytdl
+*.jpg
+*.jpeg
+*.png
+*.webp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Keep project artwork / README screenshots tracked
+!assets/
+!assets/*
+!assets/**
+!screenshots/
+!screenshots/**

@@ -1,0 +1,95 @@
+name: Build & Release TubeFlow
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows
+            os: windows-latest
+            build_name: TubeFlow-Windows
+            artifact_name: TubeFlow-Windows
+            artifact_path: dist/TubeFlow-Windows.exe
+          - label: Linux
+            os: ubuntu-latest
+            build_name: TubeFlow-Linux
+            artifact_name: TubeFlow-Linux
+            artifact_path: dist/TubeFlow-Linux
+          - label: macOS
+            os: macos-latest
+            build_name: TubeFlow
+            artifact_name: TubeFlow-macOS
+            artifact_path: dist/TubeFlow-macOS.zip
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system tkinter (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt pyinstaller
+
+      - name: Build executable
+        run: python build.py --name "${{ matrix.build_name }}"
+
+      - name: Package macOS release zip
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          if [ -d "TubeFlow.app" ]; then
+            ditto -c -k --keepParent TubeFlow.app TubeFlow-macOS.zip
+          else
+            zip -r TubeFlow-macOS.zip TubeFlow
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release and attach binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/TubeFlow-Windows.exe
+            release-assets/TubeFlow-Linux
+            release-assets/TubeFlow-macOS.zip
+          generate_release_notes: true

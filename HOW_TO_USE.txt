@@ -1,0 +1,162 @@
+========================================================================
+  TubeFlow — YouTube Downloader | User Guide
+========================================================================
+
+Thank you for downloading TubeFlow!
+This guide explains how to install and use TubeFlow step by step.
+
+------------------------------------------------------------------------
+1. WHAT TUBEFLOW CAN DO
+------------------------------------------------------------------------
+- Download regular YouTube videos, Shorts, playlists, channels,
+  livestreams/VODs, and YouTube Music tracks.
+- Save videos as MP4 (Best, 4K, 1080p, 720p, or 480p).
+- Save audio as MP3 or M4A (320k, 192k, or 128k) with cover art and
+  metadata, or lossless WAV.
+- Preview links and pick specific videos from a playlist or channel.
+- Download subtitles (.srt) in EN, EN+PT, PT, ES, or All.
+- Pause and resume downloads anytime — even after restarting your PC.
+- Skip videos you already downloaded automatically using history.
+- Switch between Obsidian Dark and Soft Lavender-White Light themes.
+
+------------------------------------------------------------------------
+2. OPTION A: STANDALONE APP (EASIEST — NO PYTHON NEEDED)
+------------------------------------------------------------------------
+Download the file for your system from the GitHub Releases page:
+
+Windows:
+  1. Download "TubeFlow-Windows.exe".
+  2. Double-click it to launch TubeFlow.
+  * Note: Because this is an unsigned open-source app, Windows
+    SmartScreen may show a warning. Click "More info" -> "Run anyway".
+
+Linux:
+  1. Download "TubeFlow-Linux".
+  2. Open a terminal in the folder where it was saved and run:
+       chmod +x TubeFlow-Linux
+       ./TubeFlow-Linux
+
+macOS:
+  1. Download "TubeFlow-macOS.zip" and unzip it.
+  2. Open "TubeFlow.app" (right-click -> Open on first launch if macOS
+     shows a warning about unsigned apps).
+
+Where settings are saved (standalone builds):
+  - Windows:  %APPDATA%\TubeFlow
+  - macOS:    ~/Library/Application Support/TubeFlow
+  - Linux:    ~/.config/TubeFlow
+
+(No manual FFmpeg installation is required — TubeFlow uses your system
+FFmpeg if available, or downloads it automatically on first use.)
+
+------------------------------------------------------------------------
+3. OPTION B: RUN FROM SOURCE (IF YOU PREFER PYTHON)
+------------------------------------------------------------------------
+Requirements:
+  - Python 3.10 or newer: https://www.python.org/downloads/
+    * Windows users: check "Add Python to PATH" during installation!
+
+Windows:
+  1. Unzip or clone the TubeFlow folder anywhere on your computer.
+  2. Double-click "TubeFlow.bat".
+  3. On the first run, it automatically creates ".venv", installs all
+     dependencies, and launches TubeFlow.
+
+Linux / macOS:
+  1. Open a terminal inside the TubeFlow folder.
+  2. Run:
+       chmod +x launch.sh
+       ./launch.sh
+  * Linux tip: If tkinter is missing, launch.sh will show the exact
+    command for your distro (for example: sudo apt install python3-tk).
+
+------------------------------------------------------------------------
+4. HOW TO USE TUBEFLOW
+------------------------------------------------------------------------
+Single video, Short, or music track:
+  1. Copy a YouTube link.
+  2. Paste it into the "YOUTUBE LINK" box (or click "Paste").
+  3. Choose your format (MP4, MP3, M4A, or WAV) and quality.
+  4. Click "Download Now" (or press Ctrl+Enter).
+
+Multiple links (batch download):
+  - Paste several YouTube URLs, one per line, then click "Download Now".
+
+Playlists & channels (picking specific videos):
+  1. Paste a playlist or channel URL.
+  2. Make sure "Single video only" is turned OFF.
+  3. Click "Preview / Select Videos".
+  4. Uncheck any videos you do not want (or use Select All / Deselect All).
+  5. Click "Download Now".
+  * Tip: For very large playlists/channels (>150 videos), TubeFlow shows
+    the first 150 items in the picker. Keep all selected if you want to
+    download the entire list.
+
+Single video inside a playlist link:
+  - Turn ON "Single video only" before clicking Preview or Download Now.
+
+Subtitles (.srt):
+  1. Choose MP4 format.
+  2. Turn ON "Subtitles (.srt)".
+  3. Select your preferred language (EN, EN+PT, PT, ES, or All).
+
+Output folder:
+  - By default, downloads save to:
+      Downloads\TubeFlow
+  - Click "Browse" to pick any other folder.
+  - Click "Open" to open your destination folder right away.
+  - Turn ON "Playlist subfolder" to keep each playlist organized in its
+    own folder.
+  - You can reset to the default folder anytime in Settings.
+
+------------------------------------------------------------------------
+5. PAUSE, RESUME & POWER-LOSS RECOVERY
+------------------------------------------------------------------------
+- Click "Pause" while downloading to stop safely and save your progress
+  to disk. Click "Resume Download" whenever you are ready to continue.
+- If your internet drops, your PC shuts down, or you close TubeFlow
+  during a download, TubeFlow automatically saves your session.
+- Next time you open TubeFlow, a yellow recovery banner appears at the
+  top:
+    - Click "Resume" to continue from where it stopped.
+    - Click "Discard" to remove temporary partial files and start fresh.
+- Clicking "Cancel" stops the download and removes temporary partial
+  files while keeping videos that already finished.
+
+------------------------------------------------------------------------
+6. UPDATING yt-dlp (IF DOWNLOADS STOP WORKING)
+------------------------------------------------------------------------
+YouTube updates its platform regularly. If a download fails or shows
+an extraction error:
+  - Standalone app (.exe / Linux / macOS):
+      Download the newest TubeFlow release from GitHub Releases.
+  - Running from source (.bat / launch.sh):
+      Open Settings -> click "Update yt-dlp" -> restart TubeFlow.
+
+------------------------------------------------------------------------
+7. TROUBLESHOOTING
+------------------------------------------------------------------------
+- Windows SmartScreen warning when opening TubeFlow-Windows.exe:
+    This is normal for unsigned open-source software. Click "More info"
+    and then "Run anyway".
+
+- "Python 3 was not found" (source mode only):
+    Install Python from https://www.python.org/downloads/ and make sure
+    "Add Python to PATH" is checked, then run TubeFlow.bat again.
+
+- Video is skipped even though I want to download it again:
+    Go to Settings -> click "Clear History" (this does not delete your
+    downloaded files), or turn off "Skip already downloaded videos".
+
+- Need to inspect exact error details:
+    Open the "Activity" tab at the top. You can also click "Copy Log"
+    to share an error message when asking for help.
+
+- Private or members-only videos:
+    TubeFlow works with publicly accessible YouTube content. Private or
+    restricted videos cannot be downloaded without access.
+
+- Respect copyright:
+    Use TubeFlow only for personal use and content you are allowed to
+    download.
+========================================================================
