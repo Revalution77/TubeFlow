@@ -10,14 +10,22 @@ This guide explains how to install and use TubeFlow step by step.
 ------------------------------------------------------------------------
 - Download regular YouTube videos, Shorts, playlists, channels,
   livestreams/VODs, and YouTube Music tracks.
-- Save videos as MP4 (Best, 4K, 1080p, 720p, or 480p).
+- Save videos as MP4 using "Best (Auto)" (highest available resolution,
+  including 4K/2K/1080p and Shorts) or "Manual" (exact detected
+  resolutions with FPS and estimated size for previewed videos, or
+  1080p/720p/480p/360p max limits for playlists and quick downloads).
 - Save audio as MP3 or M4A (320k, 192k, or 128k) with cover art and
   metadata, or lossless WAV.
-- Preview links and pick specific videos from a playlist or channel.
+- Preview links, inspect exact video qualities, filter playlists with live
+  search, and pick specific videos from a playlist or channel.
 - Download subtitles (.srt) in EN, EN+PT, PT, ES, or All.
 - Pause and resume downloads anytime — even after restarting your PC.
 - Skip videos you already downloaded automatically using history.
-- Switch between Obsidian Dark and Soft Lavender-White Light themes.
+- View live session counters (Completed, Skipped, Errors) and a
+  color-coded Activity Log.
+- Switch between Obsidian Dark and Daylight Light themes.
+- Switch interface language anytime via the flag button in the
+  bottom-left sidebar (or in Settings) — English, Português, or Español.
 
 ------------------------------------------------------------------------
 2. OPTION A: STANDALONE APP (EASIEST — NO PYTHON NEEDED)
@@ -76,7 +84,10 @@ Linux / macOS:
 Single video, Short, or music track:
   1. Copy a YouTube link.
   2. Paste it into the "YOUTUBE LINK" box (or click "Paste").
-  3. Choose your format (MP4, MP3, M4A, or WAV) and quality.
+  3. Choose your format (MP4, MP3, M4A, or WAV). For MP4, pick
+     "Best (Auto)" for the highest quality, or switch to "Manual" to
+     choose a resolution limit (or click "Preview / Select Videos" to
+     see and pick this video's exact available resolutions).
   4. Click "Download Now" (or press Ctrl+Enter).
 
 Multiple links (batch download):
@@ -86,8 +97,9 @@ Playlists & channels (picking specific videos):
   1. Paste a playlist or channel URL.
   2. Make sure "Single video only" is turned OFF.
   3. Click "Preview / Select Videos".
-  4. Uncheck any videos you do not want (or use Select All / Deselect All).
-  5. Click "Download Now".
+  4. Use the live search filter box if you want to quickly find items.
+  5. Uncheck any videos you do not want (or use Select All / Deselect All).
+  6. Click "Download Now".
   * Tip: For very large playlists/channels (>150 videos), TubeFlow shows
     the first 150 items in the picker. Keep all selected if you want to
     download the entire list.
@@ -103,11 +115,16 @@ Subtitles (.srt):
 Output folder:
   - By default, downloads save to:
       Downloads\TubeFlow
-  - Click "Browse" to pick any other folder.
-  - Click "Open" to open your destination folder right away.
+  - Click "Choose" (or click the folder path box) to pick any other
+    folder where your videos will be saved.
+  - Turn ON "Ask where to save before each download" in Settings if you
+    want TubeFlow to ask you for a folder every time you download.
+  - Click "Open Folder" in the top-right bar to open your destination
+    folder right away.
   - Turn ON "Playlist subfolder" to keep each playlist organized in its
     own folder.
-  - You can reset to the default folder anytime in Settings.
+  - Click "Reset" next to "Save folder" in Settings to return to the
+    default folder anytime.
 
 ------------------------------------------------------------------------
 5. PAUSE, RESUME & POWER-LOSS RECOVERY
@@ -149,8 +166,8 @@ an extraction error:
     downloaded files), or turn off "Skip already downloaded videos".
 
 - Need to inspect exact error details:
-    Open the "Activity" tab at the top. You can also click "Copy Log"
-    to share an error message when asking for help.
+    Open the "Activity" tab in the left sidebar. You can also click
+    "Copy Log" to share an error message when asking for help.
 
 - Private or members-only videos:
     TubeFlow works with publicly accessible YouTube content. Private or

@@ -88,6 +88,14 @@ class PlaylistItem:
 
 
 @dataclass
+class VideoResolutionOption:
+    height: int                    # Shorter dimension tier (e.g., 2160, 1440, 1080, 720, 480, 360)
+    label: str                     # Base label e.g. "2160p (4K)", "1440p (2K)", "1080p", "720p"
+    fps: Optional[int] = None
+    filesize_bytes: Optional[int] = None  # Estimated combined video + best audio bytes
+
+
+@dataclass
 class MediaInspection:
     url: str
     is_playlist: bool
@@ -97,6 +105,7 @@ class MediaInspection:
     thumbnail_url: Optional[str] = None
     items: list[PlaylistItem] = field(default_factory=list)
     media_type: str = "video"  # "video" | "short" | "live" | "playlist" | "channel"
+    available_resolutions: list[VideoResolutionOption] = field(default_factory=list)
 
 
 @dataclass
@@ -422,6 +431,127 @@ def _detect_media_type(url: str, info: dict[str, Any], is_playlist: bool) -> str
     return "video"
 
 
+def _positive_int(val: Any) -> Optional[int]:
+    try:
+        n = int(val)
+        return n if n > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _estimate_stream_bytes(fmt: dict[str, Any], duration: Optional[float], bitrate_keys: tuple[str, ...]) -> Optional[int]:
+    for key in ("filesize", "filesize_approx"):
+        size = _positive_int(fmt.get(key))
+        if size is not None:
+            return size
+    if duration and duration > 0:
+        for bkey in bitrate_keys:
+            try:
+                kbps = float(fmt.get(bkey) or 0)
+            except (TypeError, ValueError):
+                kbps = 0.0
+            if kbps > 0:
+                return int(kbps * 1000.0 / 8.0 * duration)
+    return None
+
+
+def _resolution_base_label(res: int) -> str:
+    if res >= 4320:
+        return f"{res}p (8K)"
+    if res >= 2160:
+        return f"{res}p (4K)"
+    if res >= 1440:
+        return f"{res}p (2K)"
+    return f"{res}p"
+
+
+def format_resolution_option(opt: VideoResolutionOption) -> str:
+    """Format a detected resolution tier cleanly for the Manual quality dropdown."""
+    parts = [opt.label]
+    if opt.fps and opt.fps > 0:
+        parts.append(f"{opt.fps}fps")
+    if opt.filesize_bytes and opt.filesize_bytes > 0:
+        parts.append(f"~{format_bytes(opt.filesize_bytes)}")
+    return " • ".join(parts)
+
+
+def _extract_available_resolutions(info: dict[str, Any]) -> list[VideoResolutionOption]:
+    """Extract sorted unique resolution tiers (highest first) from a video's formats list."""
+    formats = info.get("formats") or []
+    if not isinstance(formats, list) or not formats:
+        return []
+
+    try:
+        duration: Optional[float] = float(info.get("duration") or 0) or None
+    except (TypeError, ValueError):
+        duration = None
+
+    # Estimate largest audio-only stream so video-only streams reflect merged output size.
+    best_audio_bytes: Optional[int] = None
+    for fmt in formats:
+        if not isinstance(fmt, dict):
+            continue
+        vcodec = fmt.get("vcodec")
+        acodec = fmt.get("acodec")
+        if acodec in (None, "none") or vcodec not in (None, "none"):
+            continue
+        a_bytes = _estimate_stream_bytes(fmt, duration, ("abr", "tbr"))
+        if a_bytes is not None and (best_audio_bytes is None or a_bytes > best_audio_bytes):
+            best_audio_bytes = a_bytes
+
+    # Keep best candidate per resolution tier: prefer higher fps, then known filesize, then mp4/avc1.
+    best_by_res: dict[int, tuple[tuple[int, int, int], VideoResolutionOption]] = {}
+    for fmt in formats:
+        if not isinstance(fmt, dict):
+            continue
+        vcodec = fmt.get("vcodec")
+        if vcodec in (None, "none"):
+            continue
+
+        width = _positive_int(fmt.get("width"))
+        height = _positive_int(fmt.get("height"))
+        if width and height:
+            res = min(width, height)
+        elif height:
+            res = height
+        else:
+            continue
+
+        if res < 144:
+            continue
+
+        try:
+            raw_fps = float(fmt.get("fps") or 0)
+            fps: Optional[int] = int(round(raw_fps)) if raw_fps > 0 else None
+        except (TypeError, ValueError):
+            fps = None
+
+        acodec = fmt.get("acodec")
+        is_video_only = acodec in (None, "none")
+        v_bytes = _estimate_stream_bytes(fmt, duration, ("vbr", "tbr"))
+        if is_video_only and v_bytes is not None and best_audio_bytes is not None:
+            combined_bytes: Optional[int] = v_bytes + best_audio_bytes
+        else:
+            combined_bytes = v_bytes
+
+        ext = str(fmt.get("ext") or "").lower()
+        vc_str = str(vcodec or "").lower()
+        mp4_avc_pref = 2 if (ext == "mp4" and vc_str.startswith(("avc", "h264"))) else (1 if ext == "mp4" else 0)
+        score = (fps or 0, 1 if combined_bytes is not None else 0, mp4_avc_pref)
+
+        existing = best_by_res.get(res)
+        if existing is None or score > existing[0]:
+            opt = VideoResolutionOption(
+                height=res,
+                label=_resolution_base_label(res),
+                fps=fps,
+                filesize_bytes=combined_bytes,
+            )
+            best_by_res[res] = (score, opt)
+
+    return [best_by_res[r][1] for r in sorted(best_by_res.keys(), reverse=True)]
+
+
 def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
     """Quickly inspect a YouTube video, Short, live stream, playlist, or channel without downloading."""
     js_runtimes = detect_js_runtimes()
@@ -494,6 +624,7 @@ def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
         thumbnail_url=_pick_thumbnail(info),
         items=[],
         media_type=media_type,
+        available_resolutions=_extract_available_resolutions(info),
     )
 
 
@@ -607,18 +738,13 @@ def build_ydl_options(
         opts["playlist_items"] = config.playlist_items
 
     if config.mode == "video_mp4":
-        q = config.video_quality
-        if q == "best":
-            opts["format"] = "bv*+ba/b"
-            opts["format_sort"] = ["ext:mp4:m4a"]
-        elif q == "2160":
-            opts["format"] = "bv*[height<=2160]+ba/b[height<=2160]/b"
-            opts["format_sort"] = ["res:2160", "ext:mp4:m4a"]
+        q = str(config.video_quality or "best").strip()
+        opts["format"] = "bv*+ba/b"
+        if q == "best" or not q.isdigit():
+            opts["format_sort"] = ["res", "fps", "ext:mp4:m4a", "vcodec:h264"]
         else:
-            height = q if q in ("1080", "720", "480", "360") else "1080"
-            opts["format"] = f"bv*[height<={height}]+ba/b[height<={height}]/b"
-            opts["format_sort"] = [f"res:{height}", "ext:mp4:m4a", "vcodec:h264"]
-
+            target_res = int(q)
+            opts["format_sort"] = [f"res:{target_res}", "fps", "ext:mp4:m4a", "vcodec:h264"]
         opts["merge_output_format"] = "mp4"
 
         if config.download_subtitles:
