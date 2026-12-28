@@ -1,20 +1,27 @@
-# TubeFlow — YouTube Downloader
+# TubeFlow — Multi-Platform Media Downloader
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red)](LICENSE)
 
-A clean, modern desktop app for downloading YouTube videos, Shorts, playlists, channels, live streams/VODs, and music — built with **Python**, **CustomTkinter**, **yt-dlp**, and **FFmpeg**.
+A clean, modern multi-platform desktop app for downloading **YouTube, TikTok, Instagram (Reels, videos, photo posts & carousels), X (Twitter), Reddit, and Facebook** — built with **Python**, **CustomTkinter**, **yt-dlp**, and **FFmpeg**.
 
 ## Features
 
-- **Any YouTube content**: Videos, Shorts, Playlists, Channels, Live Streams/VODs, YouTube Music, and batch URLs (one link per line).
+- **6 supported platforms (Strict Top Platform Bar)**: Switch cleanly between **YouTube** (default), **TikTok**, **Instagram**, **X**, **Reddit**, and **Facebook**. If you paste a link from another site, TubeFlow warns you and offers a 1-click switch button.
+  - **YouTube**: Videos, Shorts, Playlists, Channels, Live Streams/VODs, YouTube Music, and subtitles (`.srt`).
+  - **TikTok**: Watermark-free MP4 videos and audio tracks.
+  - **Instagram**: Reels, video posts, single photo posts (original high-res images), and mixed photo/video carousels.
+  - **X (Twitter)**: Videos, GIFs, and audio extraction.
+  - **Reddit**: Videos with automatic FFmpeg audio merging.
+  - **Facebook**: Public and cookie-authenticated videos and Reels.
+- **Browser Cookies (Login Support)**: Optional **Browser Cookies** setting (`Off`, `Chrome`, `Edge`, `Brave`, `Firefox`, `Opera`, or `cookies.txt`) in **Settings** to unlock Instagram posts/Reels, X, Facebook, and age-restricted YouTube videos.
 - **Multiple formats & smart quality selector**:
   - **Video (MP4)**: Choose **Best (Auto)** (always picks the highest available resolution — including 4K, 2K, 1080p, and vertical Shorts) or **Manual** (lists the video's exact detected resolutions with FPS & estimated file size when previewed, or practical `1080p / 720p / 480p / 360p` caps for playlists and quick downloads).
   - **Audio (MP3 / M4A)**: 320 kbps, 192 kbps, or 128 kbps — with embedded cover art and metadata.
   - **Audio (WAV)**: Lossless uncompressed audio.
-- **Preview, filtering & selective downloads**: Inspect a link to see its thumbnail, type badge (`VIDEO`, `SHORT`, `LIVE`, `PLAYLIST`, `CHANNEL`), duration, exact available resolutions (for single videos), and pick specific videos from a playlist or channel using a live search filter.
+- **Preview, filtering & selective downloads**: Inspect a link to see its thumbnail, type badge (`VIDEO`, `SHORT`, `LIVE`, `PLAYLIST`, `CHANNEL`, `REEL`, `POST`, `PHOTO`, `CAROUSEL`), duration, exact available resolutions (for single videos), and pick specific videos or carousel slides using a live search filter.
 - **Subtitles (`.srt`)**: Optional subtitle download in `EN`, `EN+PT`, `PT`, `ES`, or `All`.
 - **Pause, Resume & Recovery**: Safely pause downloads or recover automatically after closing the app, losing internet, or shutting down your PC.
-- **Redesigned Studio UI**: Left sidebar navigation rail (`Download`, `Activity`, `Settings`), scrollable workspace with a sticky bottom Download & Progress dock, crisp custom vector-style icons, **Activity Log** with session counters and color-coded output, and instant **Obsidian Dark** / **Daylight Light** themes.
+- **Dynamic Platform-Themed Studio UI**: Switching platforms dynamically adapts accents, brand mark, top hairline, progress bar, switches, and subtle surface tints (**YouTube** Red, **TikTok** OLED Black + Cyan/Rose, **X** Monochrome B&W, **Instagram** Magenta/Rose, **Reddit** Orange, **Facebook** Blue) in both **Dark** and **Light** modes — with left sidebar navigation, sticky bottom Download & Progress dock, crisp custom vector-style icons, and a color-coded **Activity Log** with live session counters.
 - **Multilingual UI (flag switcher)**: Click the language button in the bottom-left sidebar (or in **Settings**) to switch instantly between **English** (US), **Português** (BR), and **Español** (ES).
 - **Automatic FFmpeg**: Uses your system FFmpeg or downloads it automatically via `static-ffmpeg` (no manual PATH setup needed).
 - **Built-in updater (source mode)**: One-click **Update yt-dlp** button inside **Settings** when running from source.

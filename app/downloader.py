@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -64,6 +65,30 @@ def _resolve_default_output_dir() -> Path:
 
 DEFAULT_OUTPUT_DIR = _resolve_default_output_dir()
 
+PLATFORMS: list[str] = ["youtube", "tiktok", "instagram", "x", "reddit", "facebook"]
+PLATFORM_DISPLAY_NAMES: dict[str, str] = {
+    "youtube": "YouTube",
+    "tiktok": "TikTok",
+    "instagram": "Instagram",
+    "x": "X",
+    "reddit": "Reddit",
+    "facebook": "Facebook",
+}
+PLATFORM_DOMAIN_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "tiktok": ("tiktok.com", "tiktokv.com"),
+    "instagram": ("instagram.com", "instagr.am", "ddinstagram.com"),
+    "x": ("x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "t.co"),
+    "reddit": ("reddit.com", "redd.it", "redditmedia.com"),
+    "facebook": ("facebook.com", "fb.watch", "fb.com"),
+}
+COOKIE_SOURCES: list[str] = ["none", "chrome", "edge", "brave", "firefox", "opera", "file"]
+_BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
 SUBTITLE_LANG_MAP: dict[str, list[str]] = {
     "en": ["en", "en-US", "en-GB"],
     "en_pt": ["en", "en-US", "pt", "pt-BR"],
@@ -85,6 +110,8 @@ class PlaylistItem:
     duration: Optional[int] = None
     uploader: str = ""
     url: str = ""
+    item_type: str = "video"  # "video" | "photo"
+    image_url: str = ""
 
 
 @dataclass
@@ -104,8 +131,10 @@ class MediaInspection:
     duration: Optional[int] = None
     thumbnail_url: Optional[str] = None
     items: list[PlaylistItem] = field(default_factory=list)
-    media_type: str = "video"  # "video" | "short" | "live" | "playlist" | "channel"
+    media_type: str = "video"  # "video" | "short" | "live" | "playlist" | "channel" | "reel" | "post" | "photo" | "carousel"
     available_resolutions: list[VideoResolutionOption] = field(default_factory=list)
+    platform: str = "youtube"
+    image_url: str = ""
 
 
 @dataclass
@@ -122,6 +151,9 @@ class DownloadConfig:
     ignore_playlist: bool = False
     playlist_items: Optional[str] = None  # e.g. "1-3,5,8-10"
     archive_file: Optional[str] = None
+    platform: str = "youtube"
+    cookie_source: str = "none"  # "none" | "chrome" | "edge" | "brave" | "firefox" | "opera" | "file"
+    cookie_file: str = ""
 
 
 @dataclass
@@ -170,6 +202,13 @@ class SessionState:
             ignore_playlist=bool(raw_cfg.get("ignore_playlist", False)),
             playlist_items=raw_cfg.get("playlist_items"),
             archive_file=raw_cfg.get("archive_file"),
+            platform=str(raw_cfg.get("platform") or "youtube")
+            if str(raw_cfg.get("platform") or "youtube") in PLATFORMS
+            else "youtube",
+            cookie_source=str(raw_cfg.get("cookie_source") or "none")
+            if str(raw_cfg.get("cookie_source") or "none") in COOKIE_SOURCES
+            else "none",
+            cookie_file=str(raw_cfg.get("cookie_file") or ""),
         )
         return cls(
             status=str(data.get("status") or "running"),
@@ -320,8 +359,20 @@ def detect_js_runtimes() -> dict[str, dict[str, str]]:
     return runtimes
 
 
+_SCHEMELESS_URL_RE = re.compile(
+    r"^(?:(?:www|m|mobile|music|old|web|vm|vt|v)\.)?"
+    r"(?:youtube\.com|youtu\.be|youtube-nocookie\.com|"
+    r"tiktok\.com|tiktokv\.com|"
+    r"instagram\.com|instagr\.am|ddinstagram\.com|"
+    r"x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|t\.co|"
+    r"reddit\.com|redd\.it|redditmedia\.com|"
+    r"facebook\.com|fb\.watch|fb\.com)(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+
+
 def normalize_urls(raw_text: str) -> list[str]:
-    """Extract and normalize one or more pasted URLs (videos, Shorts, playlists, channels, live, music)."""
+    """Extract and normalize one or more pasted URLs across all supported platforms."""
     urls: list[str] = []
     seen: set[str] = set()
     for line in raw_text.splitlines():
@@ -330,7 +381,7 @@ def normalize_urls(raw_text: str) -> list[str]:
             if not token:
                 continue
             if not re.match(r"^https?://", token, re.IGNORECASE):
-                if re.match(r"^(www\.|m\.|music\.|youtube\.com|youtu\.be)", token, re.IGNORECASE):
+                if _SCHEMELESS_URL_RE.match(token):
                     token = f"https://{token}"
                 else:
                     continue
@@ -340,6 +391,141 @@ def normalize_urls(raw_text: str) -> list[str]:
                 seen.add(token)
                 urls.append(token)
     return urls
+
+
+def detect_url_platform(url: str) -> Optional[str]:
+    """Detect which supported platform a URL belongs to, or return None."""
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    if not re.match(r"^https?://", raw, re.IGNORECASE):
+        raw = f"https://{raw}"
+    try:
+        host = (urllib.parse.urlparse(raw).netloc or "").lower()
+    except Exception:
+        return None
+    if "@" in host:
+        host = host.rsplit("@", 1)[-1]
+    if ":" in host:
+        host = host.split(":", 1)[0]
+    if not host:
+        return None
+    for platform, suffixes in PLATFORM_DOMAIN_SUFFIXES.items():
+        for suffix in suffixes:
+            if host == suffix or host.endswith(f".{suffix}"):
+                return platform
+    return None
+
+
+def validate_urls_for_platform(
+    urls: list[str], active_platform: str
+) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
+    """Split URLs into (matched, mismatched) for strict platform bar enforcement."""
+    matched: list[str] = []
+    mismatched: list[tuple[str, Optional[str]]] = []
+    for url in urls:
+        detected = detect_url_platform(url)
+        if detected == active_platform:
+            matched.append(url)
+        else:
+            mismatched.append((url, detected))
+    return matched, mismatched
+
+
+def _apply_cookie_options(
+    opts: dict[str, Any], cookie_source: str = "none", cookie_file: str = ""
+) -> None:
+    src = (cookie_source or "none").strip().lower()
+    if src == "file":
+        cf = (cookie_file or "").strip()
+        if cf and os.path.isfile(cf):
+            opts["cookiefile"] = cf
+    elif src in ("chrome", "edge", "brave", "firefox", "opera"):
+        opts["cookiesfrombrowser"] = (src,)
+
+
+def _format_cookie_error(exc: Exception, cookie_source: str) -> str:
+    msg = str(exc)
+    low = msg.lower()
+    if cookie_source in ("chrome", "edge", "brave", "opera") and any(
+        tok in low for tok in ("could not copy", "cookie", "dpapi", "permission", "locked", "sqlite")
+    ):
+        label = cookie_source.capitalize()
+        return (
+            f"Could not read cookies from {label}. Close {label} completely and try again, "
+            "or switch Cookie source in Settings to Firefox or a cookies.txt file."
+        )
+    if "cookie" in low and cookie_source == "firefox":
+        return "Could not read cookies from Firefox. Make sure you are signed in or try a cookies.txt file in Settings."
+    return msg
+
+
+def _sanitize_filename(name: str, max_len: int = 120) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    if not cleaned:
+        cleaned = "media"
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip(" .")
+    return cleaned
+
+
+def _parse_playlist_items_spec(spec: Optional[str], total: int) -> set[int]:
+    """Parse yt-dlp playlist_items spec like '1-3,5,7-8' into a set of 1-based indices."""
+    if total <= 0:
+        return set()
+    raw = (spec or "").strip()
+    if not raw:
+        return set(range(1, total + 1))
+    indices: set[int] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            bounds = tok.split("-", 1)
+            try:
+                start = max(1, int(bounds[0].strip())) if bounds[0].strip() else 1
+                end = min(total, int(bounds[1].strip())) if bounds[1].strip() else total
+                if start <= end:
+                    indices.update(range(start, end + 1))
+            except ValueError:
+                continue
+        else:
+            try:
+                idx = int(tok)
+                if 1 <= idx <= total:
+                    indices.add(idx)
+            except ValueError:
+                continue
+    return indices or set(range(1, total + 1))
+
+
+def _is_in_archive(archive_path: str, key: str) -> bool:
+    if not archive_path or not key or not os.path.isfile(archive_path):
+        return False
+    target = key.strip()
+    try:
+        with open(archive_path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.strip() == target:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def _record_archive_entry(archive_path: str, key: str) -> None:
+    if not archive_path or not key:
+        return
+    if _is_in_archive(archive_path, key):
+        return
+    try:
+        os.makedirs(os.path.dirname(archive_path), exist_ok=True)
+        with open(archive_path, "a", encoding="utf-8") as fh:
+            fh.write(f"{key.strip()}\n")
+    except OSError:
+        pass
 
 
 def format_playlist_items_spec(indices: list[int]) -> str:
@@ -416,19 +602,59 @@ def fetch_thumbnail_bytes(url: str, timeout: int = 8) -> Optional[bytes]:
         return None
 
 
-def _detect_media_type(url: str, info: dict[str, Any], is_playlist: bool) -> str:
+def _pick_best_image_url(entry: dict[str, Any]) -> str:
+    """Select the highest-resolution image URL available on an Instagram/generic entry."""
+    best_url = ""
+    best_area = -1
+    thumbs = entry.get("thumbnails")
+    if isinstance(thumbs, list):
+        for item in thumbs:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not url:
+                continue
+            w = _positive_int(item.get("width")) or 0
+            h = _positive_int(item.get("height")) or 0
+            area = w * h
+            if area > best_area or (area == 0 and best_area <= 0):
+                best_area = area
+                best_url = url
+    if best_url:
+        return best_url
+    return str(entry.get("thumbnail") or "").strip()
+
+
+def _detect_media_type(
+    url: str, info: dict[str, Any], is_playlist: bool, platform: str = "youtube"
+) -> str:
     lower_url = url.lower()
-    if is_playlist:
-        if any(marker in lower_url for marker in ("/@", "/channel/", "/c/", "/user/")):
-            return "channel"
-        if info.get("extractor_key") == "YoutubeTab" and "list=" not in lower_url:
-            return "channel"
-        return "playlist"
-    if "/shorts/" in lower_url:
-        return "short"
-    if info.get("is_live"):
-        return "live"
-    return "video"
+    if platform == "instagram":
+        if is_playlist:
+            return "carousel"
+        if "/reel/" in lower_url or "/reels/" in lower_url:
+            return "reel"
+        has_formats = bool(info.get("formats"))
+        if not has_formats and _pick_best_image_url(info):
+            return "photo"
+        return "post"
+    if platform == "facebook":
+        if "/reel/" in lower_url:
+            return "reel"
+        return "video"
+    if platform == "youtube":
+        if is_playlist:
+            if any(marker in lower_url for marker in ("/@", "/channel/", "/c/", "/user/")):
+                return "channel"
+            if info.get("extractor_key") == "YoutubeTab" and "list=" not in lower_url:
+                return "channel"
+            return "playlist"
+        if "/shorts/" in lower_url:
+            return "short"
+        if info.get("is_live"):
+            return "live"
+        return "video"
+    return "playlist" if is_playlist else "video"
 
 
 def _positive_int(val: Any) -> Optional[int]:
@@ -552,31 +778,278 @@ def _extract_available_resolutions(info: dict[str, Any]) -> list[VideoResolution
     return [best_by_res[r][1] for r in sorted(best_by_res.keys(), reverse=True)]
 
 
-def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
-    """Quickly inspect a YouTube video, Short, live stream, playlist, or channel without downloading."""
+def _extract_instagram_shortcode(url: str) -> Optional[str]:
+    match = re.search(
+        r"instagram\.com/(?:[^/?#]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)",
+        url or "",
+        re.IGNORECASE,
+    )
+    return match.group(1) if match else None
+
+
+def _inspect_instagram_embed_fallback(
+    url: str, cookie_jar: Any = None, timeout: int = 12
+) -> Optional[MediaInspection]:
+    """Fallback public embed scraper for Instagram photo posts & carousels when yt-dlp returns empty."""
+    import html as html_lib
+
+    shortcode = _extract_instagram_shortcode(url)
+    if not shortcode:
+        return None
+    embed_url = f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
+    headers = {
+        "User-Agent": _BROWSER_USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Referer": "https://www.instagram.com/",
+    }
+    try:
+        resp = requests.get(embed_url, headers=headers, cookies=cookie_jar, timeout=timeout)
+        if resp.status_code != 200 or not resp.text:
+            return None
+        page = resp.text
+    except Exception:
+        return None
+
+    # Attempt 1: parse embedded context JSON for sidecar carousel or single media
+    ctx_match = re.search(r'"contextJSON"\s*:\s*"((?:\\.|[^"\\])*)"', page)
+    if ctx_match:
+        try:
+            ctx_str = json.loads(f'"{ctx_match.group(1)}"')
+            ctx = json.loads(ctx_str)
+            media = (ctx.get("context") or {}).get("media") or ctx.get("gql_data", {}).get("shortcode_media") or {}
+            if isinstance(media, dict) and media:
+                owner = media.get("owner") or {}
+                uploader = str(owner.get("username") or "").strip()
+                caption_edges = (media.get("edge_media_to_caption") or {}).get("edges") or []
+                caption = ""
+                if caption_edges and isinstance(caption_edges[0], dict):
+                    caption = str((caption_edges[0].get("node") or {}).get("text") or "").strip()
+                base_title = caption.splitlines()[0][:90] if caption else (f"Post by {uploader}" if uploader else f"Instagram {shortcode}")
+
+                sidecar = (media.get("edge_sidecar_to_children") or {}).get("edges") or []
+                if sidecar:
+                    items: list[PlaylistItem] = []
+                    first_img = ""
+                    for idx, edge in enumerate(sidecar, start=1):
+                        node = (edge or {}).get("node") or {}
+                        if not isinstance(node, dict):
+                            continue
+                        is_vid = bool(node.get("is_video"))
+                        img_url = str(node.get("display_url") or "").strip()
+                        if not first_img and img_url:
+                            first_img = img_url
+                        node_id = str(node.get("shortcode") or node.get("id") or f"{shortcode}_{idx}")
+                        items.append(
+                            PlaylistItem(
+                                index=idx,
+                                video_id=node_id,
+                                title=f"{'Video' if is_vid else 'Photo'} {idx}",
+                                uploader=uploader,
+                                url=url,
+                                item_type="video" if is_vid else "photo",
+                                image_url=img_url,
+                            )
+                        )
+                    if items:
+                        return MediaInspection(
+                            url=url,
+                            is_playlist=True,
+                            title=base_title,
+                            uploader=uploader,
+                            thumbnail_url=first_img or None,
+                            items=items,
+                            media_type="carousel",
+                            platform="instagram",
+                        )
+
+                img_url = str(media.get("display_url") or "").strip()
+                if img_url and not media.get("is_video"):
+                    return MediaInspection(
+                        url=url,
+                        is_playlist=False,
+                        title=base_title,
+                        uploader=uploader,
+                        thumbnail_url=img_url,
+                        items=[],
+                        media_type="photo",
+                        platform="instagram",
+                        image_url=img_url,
+                    )
+        except Exception:
+            pass
+
+    # Attempt 2: EmbeddedMediaImage or og:image
+    img_match = re.search(
+        r'<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"',
+        page,
+        re.IGNORECASE,
+    ) or re.search(
+        r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"',
+        page,
+        re.IGNORECASE,
+    )
+    if img_match:
+        img_url = html_lib.unescape(img_match.group(1)).strip()
+        if img_url and "static.cdninstagram.com" not in img_url:
+            user_match = re.search(r'<span[^>]+class="UsernameText"[^>]*>([^<]+)</span>', page)
+            uploader = html_lib.unescape(user_match.group(1)).strip() if user_match else ""
+            title = f"Post by {uploader}" if uploader else f"Instagram {shortcode}"
+            return MediaInspection(
+                url=url,
+                is_playlist=False,
+                title=title,
+                uploader=uploader,
+                thumbnail_url=img_url,
+                items=[],
+                media_type="photo",
+                platform="instagram",
+                image_url=img_url,
+            )
+
+    return None
+
+
+def _download_image_file(
+    image_url: str,
+    dest_base_no_ext: str,
+    cookie_jar: Any,
+    cancel_event: threading.Event,
+    pause_event: Optional[threading.Event],
+    emit: Callable[[str, dict[str, Any]], None],
+    title: str = "Photo",
+    badge: str = "",
+) -> str:
+    """Atomically download a high-resolution image (.jpg/.png/.webp) with pause/cancel support."""
+    if cancel_event.is_set():
+        raise DownloadCancelled("Download cancelled by user.")
+    if pause_event is not None and pause_event.is_set():
+        raise DownloadPaused("Download paused by user.")
+
+    headers = {
+        "User-Agent": _BROWSER_USER_AGENT,
+        "Referer": "https://www.instagram.com/",
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    }
+    resp = requests.get(
+        image_url, headers=headers, cookies=cookie_jar, stream=True, timeout=25
+    )
+    resp.raise_for_status()
+
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "png" in ctype:
+        ext = ".png"
+    elif "webp" in ctype:
+        ext = ".webp"
+    elif "gif" in ctype:
+        ext = ".gif"
+    else:
+        ext = ".jpg"
+
+    final_path = f"{dest_base_no_ext}{ext}"
+    part_path = f"{final_path}.part"
+    os.makedirs(os.path.dirname(final_path), exist_ok=True)
+    total = _positive_int(resp.headers.get("Content-Length")) or 0
+    downloaded = 0
+
+    try:
+        with open(part_path, "wb") as fh:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if cancel_event.is_set():
+                    raise DownloadCancelled("Download cancelled by user.")
+                if pause_event is not None and pause_event.is_set():
+                    raise DownloadPaused("Download paused by user.")
+                if not chunk:
+                    continue
+                fh.write(chunk)
+                downloaded += len(chunk)
+                ratio = min(max(downloaded / total, 0.0), 1.0) if total > 0 else 0.0
+                detail = (
+                    f"Image: {ratio * 100:.1f}% • {format_bytes(downloaded)} / {format_bytes(total)}"
+                    if total > 0
+                    else f"Image: {format_bytes(downloaded)}"
+                )
+                emit(
+                    "progress",
+                    {
+                        "mode": "determinate" if total > 0 else "indeterminate",
+                        "ratio": ratio,
+                        "title": title,
+                        "badge": badge,
+                        "detail": detail,
+                    },
+                )
+        os.replace(part_path, final_path)
+    except DownloadCancelled:
+        try:
+            if os.path.isfile(part_path):
+                os.remove(part_path)
+        except OSError:
+            pass
+        raise
+    except Exception:
+        try:
+            if os.path.isfile(part_path):
+                os.remove(part_path)
+        except OSError:
+            pass
+        raise
+
+    return final_path
+
+
+def inspect_url(
+    url: str,
+    ignore_playlist: bool = False,
+    cookie_source: str = "none",
+    cookie_file: str = "",
+) -> MediaInspection:
+    """Inspect a YouTube, TikTok, Instagram, X, Reddit, or Facebook URL without downloading."""
+    platform = detect_url_platform(url) or "youtube"
     js_runtimes = detect_js_runtimes()
     ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
-        "extract_flat": "in_playlist",
-        "noplaylist": ignore_playlist,
         "skip_download": True,
         "ignoreerrors": True,
         "color": "no_color",
     }
+    if platform == "instagram":
+        # Keep full metadata for photo posts and mixed photo/video carousels
+        ydl_opts["ignore_no_formats_error"] = True
+    else:
+        ydl_opts["extract_flat"] = "in_playlist"
+        ydl_opts["noplaylist"] = ignore_playlist
     if js_runtimes:
         ydl_opts["js_runtimes"] = js_runtimes
+    _apply_cookie_options(ydl_opts, cookie_source, cookie_file)
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    info: Optional[dict[str, Any]] = None
+    last_exc: Optional[Exception] = None
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        last_exc = exc
+
+    if not info and platform == "instagram":
+        fallback = _inspect_instagram_embed_fallback(url)
+        if fallback is not None:
+            return fallback
 
     if not info:
+        if last_exc is not None:
+            raise RuntimeError(_format_cookie_error(last_exc, cookie_source))
+        hint = (
+            " This post may require login — try setting Browser Cookies in Settings."
+            if platform in ("instagram", "x", "facebook") and cookie_source == "none"
+            else ""
+        )
         raise RuntimeError(
-            "Could not retrieve info for this URL. Make sure the link is valid and public."
+            f"Could not retrieve info for this URL. Make sure the link is valid and public.{hint}"
         )
 
     is_playlist = info.get("_type") == "playlist" or "entries" in info
-    media_type = _detect_media_type(url, info, is_playlist)
+    media_type = _detect_media_type(url, info, is_playlist, platform=platform)
 
     if is_playlist:
         raw_entries = list(info.get("entries") or [])
@@ -586,13 +1059,23 @@ def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
         for idx, entry in enumerate(raw_entries, start=1):
             if not isinstance(entry, dict):
                 continue
-            title = str(entry.get("title") or f"Video {idx}").strip()
+            has_video = bool(entry.get("formats")) or (platform != "instagram")
+            img_url = _pick_best_image_url(entry) if platform == "instagram" else ""
+            if platform == "instagram" and not has_video and not img_url:
+                continue
+            item_type = "video" if has_video else "photo"
+            default_item_title = (
+                f"{'Video' if item_type == 'video' else 'Photo'} {idx}"
+                if platform == "instagram"
+                else f"Video {idx}"
+            )
+            title = str(entry.get("title") or default_item_title).strip()
             video_id = str(entry.get("id") or "")
             entry_url = str(entry.get("webpage_url") or entry.get("url") or "")
-            if entry_url and not entry_url.startswith("http") and video_id:
+            if entry_url and not entry_url.startswith("http") and video_id and platform == "youtube":
                 entry_url = f"https://www.youtube.com/watch?v={video_id}"
             if not first_thumb:
-                first_thumb = _pick_thumbnail(entry)
+                first_thumb = img_url or _pick_thumbnail(entry)
             items.append(
                 PlaylistItem(
                     index=idx,
@@ -600,11 +1083,23 @@ def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
                     title=title,
                     duration=entry.get("duration"),
                     uploader=str(entry.get("uploader") or entry.get("channel") or ""),
-                    url=entry_url,
+                    url=entry_url or url,
+                    item_type=item_type,
+                    image_url=img_url,
                 )
             )
 
-        default_title = "Untitled Channel" if media_type == "channel" else "Untitled Playlist"
+        if platform == "instagram" and not items:
+            fallback = _inspect_instagram_embed_fallback(url)
+            if fallback is not None:
+                return fallback
+
+        if media_type == "channel":
+            default_title = "Untitled Channel"
+        elif media_type == "carousel":
+            default_title = "Instagram Carousel"
+        else:
+            default_title = "Untitled Playlist"
         return MediaInspection(
             url=url,
             is_playlist=True,
@@ -613,18 +1108,22 @@ def inspect_url(url: str, ignore_playlist: bool = False) -> MediaInspection:
             thumbnail_url=first_thumb,
             items=items,
             media_type=media_type,
+            platform=platform,
         )
 
+    img_url = _pick_best_image_url(info) if media_type == "photo" else ""
     return MediaInspection(
         url=url,
         is_playlist=False,
-        title=str(info.get("title") or "Untitled Video"),
+        title=str(info.get("title") or ("Instagram Photo" if media_type == "photo" else "Untitled Video")),
         uploader=str(info.get("uploader") or info.get("channel") or ""),
         duration=info.get("duration"),
-        thumbnail_url=_pick_thumbnail(info),
+        thumbnail_url=img_url or _pick_thumbnail(info),
         items=[],
         media_type=media_type,
-        available_resolutions=_extract_available_resolutions(info),
+        available_resolutions=[] if media_type == "photo" else _extract_available_resolutions(info),
+        platform=platform,
+        image_url=img_url,
     )
 
 
@@ -694,21 +1193,25 @@ def build_ydl_options(
     """Build the complete yt-dlp options dictionary for the requested download config."""
     os.makedirs(config.output_dir, exist_ok=True)
 
-    if config.organize_playlist_folder:
-        outtmpl = os.path.join(
-            config.output_dir,
-            "%(playlist_title|)s",
-            "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s",
-        )
+    if config.platform == "youtube":
+        if config.organize_playlist_folder:
+            outtmpl = os.path.join(
+                config.output_dir,
+                "%(playlist_title|)s",
+                "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s",
+            )
+        else:
+            outtmpl = os.path.join(config.output_dir, "%(title)s.%(ext)s")
     else:
-        outtmpl = os.path.join(config.output_dir, "%(title)s.%(ext)s")
+        # Include [id] on social platforms to prevent collisions across generic post titles
+        outtmpl = os.path.join(config.output_dir, "%(title).110s [%(id)s].%(ext)s")
 
     postprocessors: list[dict[str, Any]] = []
     opts: dict[str, Any] = {
         "outtmpl": outtmpl,
         "windowsfilenames": True,
         "trim_file_name": 180,
-        "noplaylist": config.ignore_playlist,
+        "noplaylist": config.ignore_playlist if config.platform == "youtube" else False,
         "continuedl": True,
         "retries": 5,
         "fragment_retries": 5,
@@ -728,6 +1231,7 @@ def build_ydl_options(
         opts["ffmpeg_location"] = ffmpeg_dir
     if js_runtimes:
         opts["js_runtimes"] = js_runtimes
+    _apply_cookie_options(opts, config.cookie_source, config.cookie_file)
 
     if config.skip_downloaded:
         archive = config.archive_file or str(ARCHIVE_PATH)
@@ -747,7 +1251,7 @@ def build_ydl_options(
             opts["format_sort"] = [f"res:{target_res}", "fps", "ext:mp4:m4a", "vcodec:h264"]
         opts["merge_output_format"] = "mp4"
 
-        if config.download_subtitles:
+        if config.download_subtitles and config.platform == "youtube":
             opts["writesubtitles"] = True
             opts["writeautomaticsub"] = True
             opts["subtitleslangs"] = list(
@@ -1010,6 +1514,201 @@ def run_download(
             emit("log", {"level": "success", "message": f"Saved: {file_name}"})
         _check_interrupt()
 
+    def _download_instagram_url(url: str) -> None:
+        """Download an Instagram Reel, video post, single photo post, or mixed carousel."""
+        _check_interrupt()
+        archive_path = (config.archive_file or str(ARCHIVE_PATH)) if config.skip_downloaded else ""
+        ig_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "ignoreerrors": True,
+            "ignore_no_formats_error": True,
+            "color": "no_color",
+        }
+        if js_runtimes:
+            ig_opts["js_runtimes"] = js_runtimes
+        _apply_cookie_options(ig_opts, config.cookie_source, config.cookie_file)
+
+        cookie_jar = None
+        raw_info: Optional[dict[str, Any]] = None
+        ig_error: Optional[Exception] = None
+        try:
+            with yt_dlp.YoutubeDL(ig_opts) as ydl:
+                cookie_jar = ydl.cookiejar
+                raw_info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            ig_error = exc
+
+        if not raw_info:
+            fallback = _inspect_instagram_embed_fallback(url, cookie_jar=cookie_jar)
+            if fallback is None:
+                if ig_error is not None:
+                    raise ig_error
+                hint = (
+                    " Try setting Browser Cookies in Settings."
+                    if config.cookie_source == "none"
+                    else ""
+                )
+                raise RuntimeError(f"Could not extract Instagram media.{hint}")
+
+            if fallback.is_playlist and fallback.items:
+                selected_idx = _parse_playlist_items_spec(
+                    config.playlist_items, len(fallback.items)
+                )
+                base_name = _sanitize_filename(fallback.title, max_len=100)
+                for item in fallback.items:
+                    if item.index not in selected_idx:
+                        continue
+                    _check_interrupt()
+                    badge = f"Item {item.index} of {len(fallback.items)}"
+                    archive_key = f"instagram {item.video_id}"
+                    if item.video_id in prior_completed_ids or (
+                        archive_path and _is_in_archive(archive_path, archive_key)
+                    ):
+                        summary.skipped += 1
+                        emit("log", {"level": "info", "message": f"Skipped (already downloaded): {item.title}"})
+                        continue
+                    if item.item_type == "photo" and item.image_url:
+                        dest_base = os.path.join(
+                            config.output_dir,
+                            f"{base_name} - {item.index:02d} [{_sanitize_filename(item.video_id, 40)}]",
+                        )
+                        saved_path = _download_image_file(
+                            item.image_url, dest_base, cookie_jar, cancel_event, pause_event, emit,
+                            title=item.title, badge=badge,
+                        )
+                        summary.completed += 1
+                        active_session.completed_ids.append(item.video_id)
+                        prior_completed_ids.add(item.video_id)
+                        if archive_path:
+                            _record_archive_entry(archive_path, archive_key)
+                        save_session(active_session, session_path)
+                        emit("log", {"level": "success", "message": f"Saved: {os.path.basename(saved_path)}"})
+                    else:
+                        single_opts = dict(ydl_opts)
+                        single_opts["playlist_items"] = str(item.index)
+                        single_opts["outtmpl"] = os.path.join(
+                            config.output_dir, f"{base_name} - {item.index:02d} [%(id)s].%(ext)s"
+                        )
+                        with yt_dlp.YoutubeDL(single_opts) as ydl:
+                            ydl.download([url])
+                return
+
+            if fallback.image_url:
+                sc = _extract_instagram_shortcode(url) or "photo"
+                archive_key = f"instagram {sc}"
+                if sc in prior_completed_ids or (
+                    archive_path and _is_in_archive(archive_path, archive_key)
+                ):
+                    summary.skipped += 1
+                    emit("log", {"level": "info", "message": f"Skipped (already downloaded): {fallback.title}"})
+                    return
+                dest_base = os.path.join(
+                    config.output_dir,
+                    f"{_sanitize_filename(fallback.title, 100)} [{_sanitize_filename(sc, 40)}]",
+                )
+                saved_path = _download_image_file(
+                    fallback.image_url, dest_base, cookie_jar, cancel_event, pause_event, emit,
+                    title=fallback.title,
+                )
+                summary.completed += 1
+                active_session.completed_ids.append(sc)
+                prior_completed_ids.add(sc)
+                if archive_path:
+                    _record_archive_entry(archive_path, archive_key)
+                save_session(active_session, session_path)
+                emit("log", {"level": "success", "message": f"Saved: {os.path.basename(saved_path)}"})
+                return
+
+        is_carousel = raw_info.get("_type") == "playlist" or "entries" in raw_info
+        if not is_carousel:
+            if not raw_info.get("formats"):
+                img_url = _pick_best_image_url(raw_info)
+                if img_url:
+                    vid = str(raw_info.get("id") or _extract_instagram_shortcode(url) or "photo")
+                    title = str(raw_info.get("title") or f"Instagram {vid}")
+                    archive_key = f"instagram {vid}"
+                    if vid in prior_completed_ids or (
+                        archive_path and _is_in_archive(archive_path, archive_key)
+                    ):
+                        summary.skipped += 1
+                        emit("log", {"level": "info", "message": f"Skipped (already downloaded): {title}"})
+                        return
+                    dest_base = os.path.join(
+                        config.output_dir,
+                        f"{_sanitize_filename(title, 100)} [{_sanitize_filename(vid, 40)}]",
+                    )
+                    saved_path = _download_image_file(
+                        img_url, dest_base, cookie_jar, cancel_event, pause_event, emit,
+                        title=title,
+                    )
+                    summary.completed += 1
+                    active_session.completed_ids.append(vid)
+                    prior_completed_ids.add(vid)
+                    if archive_path:
+                        _record_archive_entry(archive_path, archive_key)
+                    save_session(active_session, session_path)
+                    emit("log", {"level": "success", "message": f"Saved: {os.path.basename(saved_path)}"})
+                    return
+            # Standard video or Reel
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+            return
+
+        entries = [e for e in (raw_info.get("entries") or []) if isinstance(e, dict)]
+        has_any_photo = any(not e.get("formats") and _pick_best_image_url(e) for e in entries)
+        if not has_any_photo:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+            return
+
+        selected_idx = _parse_playlist_items_spec(config.playlist_items, len(entries))
+        base_name = _sanitize_filename(str(raw_info.get("title") or "Instagram Post"), max_len=100)
+        for idx, entry in enumerate(entries, start=1):
+            if idx not in selected_idx:
+                continue
+            _check_interrupt()
+            eid = str(entry.get("id") or f"{idx}")
+            has_vid = bool(entry.get("formats"))
+            badge = f"Item {idx} of {len(entries)}"
+            etitle = str(entry.get("title") or f"{'Video' if has_vid else 'Photo'} {idx}")
+            archive_key = f"instagram {eid}"
+            if eid in prior_completed_ids or (
+                archive_path and _is_in_archive(archive_path, archive_key)
+            ):
+                summary.skipped += 1
+                emit("log", {"level": "info", "message": f"Skipped (already downloaded): {etitle}"})
+                continue
+
+            if not has_vid:
+                img_url = _pick_best_image_url(entry)
+                if not img_url:
+                    continue
+                dest_base = os.path.join(
+                    config.output_dir,
+                    f"{base_name} - {idx:02d} [{_sanitize_filename(eid, 40)}]",
+                )
+                saved_path = _download_image_file(
+                    img_url, dest_base, cookie_jar, cancel_event, pause_event, emit,
+                    title=etitle, badge=badge,
+                )
+                summary.completed += 1
+                active_session.completed_ids.append(eid)
+                prior_completed_ids.add(eid)
+                if archive_path:
+                    _record_archive_entry(archive_path, archive_key)
+                save_session(active_session, session_path)
+                emit("log", {"level": "success", "message": f"Saved: {os.path.basename(saved_path)}"})
+            else:
+                single_opts = dict(ydl_opts)
+                single_opts["playlist_items"] = str(idx)
+                single_opts["outtmpl"] = os.path.join(
+                    config.output_dir, f"{base_name} - {idx:02d} [%(id)s].%(ext)s"
+                )
+                with yt_dlp.YoutubeDL(single_opts) as ydl:
+                    ydl.download([url])
+
     logger = _YtdlpLogger(emit, summary)
     ydl_opts = build_ydl_options(
         config=config,
@@ -1022,9 +1721,15 @@ def run_download(
         logger=logger,
     )
 
+    ig_urls = [u for u in config.urls if detect_url_platform(u) == "instagram"]
+    other_urls = [u for u in config.urls if detect_url_platform(u) != "instagram"]
+
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download(config.urls)
+        for ig_url in ig_urls:
+            _download_instagram_url(ig_url)
+        if other_urls:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download(other_urls)
     except DownloadPaused:
         summary.paused = True
         active_session.status = "paused"
@@ -1045,7 +1750,7 @@ def run_download(
         emit("log", {"level": "warning", "message": "Download cancelled by user."})
     except Exception as exc:
         summary.errors += 1
-        emit("log", {"level": "error", "message": f"Download error: {exc}"})
+        emit("log", {"level": "error", "message": f"Download error: {_format_cookie_error(exc, config.cookie_source)}"})
 
     if not summary.paused and not summary.cancelled:
         remaining_parts = [p for p in active_session.part_files if os.path.isfile(p)]
